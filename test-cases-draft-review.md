@@ -6,17 +6,32 @@ Sources: `requirements.md` (source of truth) and `qa-exploration-notes.md` (expl
 ## Conventions
 
 - **Requirement tags** use the IDs from the Requirements Coverage section of `qa-exploration-notes.md` (L1–L9, R1–R5, B1–B11, C1–C4). `NO REQUIREMENT` means no line of `requirements.md` covers the behavior.
-- **OPEN QUESTION** means the requirement is ambiguous or silent. The Expected Result gives a *proposed* outcome that needs product-owner confirmation before the case is automated.
+- **OPEN QUESTION** means the requirement is ambiguous or silent. The Expected Result gives a *proposed* outcome. The case is still automated, tagged `@open-question`, and kept out of the pass/fail gate until the product owner confirms the answer.
 - **Planned Regression** cases assert what the spec requires. They are expected to **fail** on `booknow-broken` and pass on `booknow-fixed`. Automated with the `@regression` tag.
 - **Open Question** flag (`@open-question` tag): the expected result is a proposed answer to an OPEN QUESTION, or no line of `requirements.md` covers the case. These tests may fail on both builds. They become Planned Regressions once the product owner confirms the answer.
+- **Known defect** (`@known-defect` tag, added on top of `@regression`): a Planned Regression that also fails on `booknow-fixed` because of a real defect outside the seeded set. The test keeps its full assertion and still runs, but it is excluded from the pass/fail gate until the defect is fixed. Then the tag is removed. Currently: TC-CONF-14.
 - All pages share the URL `http://localhost:3000/`. Assert on visible sections and headings, never on the URL, and never use `page.goBack()` to move inside the app.
 - Shared preconditions referenced below:
   - **Fresh page:** open `http://localhost:3000/`; `#page-login` is visible; not logged in.
   - **Logged in:** from a fresh page, fill `getByLabel('Email Address')` with `process.env.BOOKNOW_EMAIL`, `getByLabel('Password')` with `process.env.BOOKNOW_PASSWORD`, click `getByRole('button', { name: 'Sign In' })`; `getByRole('heading', { name: 'Available Rooms' })` is visible.
   - **On booking form for `<room>`:** Logged in, then click `card('<room>').getByRole('button', { name: 'Select Room' })` where `card = name => page.locator('#rooms-grid .room-card').filter({ hasText: name })`; `getByRole('heading', { name: 'Complete Your Booking' })` is visible.
-  - **Valid booking data:** `#book-fname` = `John`, `#book-lname` = `Smith`, `#book-email` = `john@example.com`, `#book-phone` = `+1 234 567 8900`, `#book-checkin` = `2026-12-01`, `#book-checkout` = `2026-12-04`, `#book-guests` = `2` (dates set with `fill('YYYY-MM-DD')`).
-- **Login error check** (used in several cases): `#page-login` stays visible, `#login-error` is visible with non-empty text (`toHaveText(/\S/)`), and the "Available Rooms" heading is not visible. The error wording is unknown (never displayed on the broken build), so no exact string is asserted.
+  - **Valid booking data:** `#book-fname` = `John`, `#book-lname` = `Smith`, `#book-email` = `john@example.com`, `#book-phone` = `+1 234 567 8900`, `#book-checkin` = `D`, `#book-checkout` = `D+3` (3 nights), `#book-guests` = `2` (dates set with `fill('YYYY-MM-DD')`).
+- **Dates are never hard-coded.** `T` is today and `D` is the standard check-in, today + 30 days. `D+n` / `T+n` means n days later and `D-n` / `T-n` means n days earlier. Tests compute every date at run time (`tests/support/dates.ts`), so no case goes stale.
+- **Error wording is not asserted anywhere.** `requirements.md` asks for error messages (L4, L7, B4) but gives no wording, so the exact text of every message is an OPEN QUESTION (see Review Notes, "Open questions: error wording"). Until the product owner supplies the copy, an error counts as shown when it is visible with non-empty text (`toHaveText(/\S/)`). The wording of either build (broken or fixed) is not used as the expected result.
+- **Login error check** (used in several cases): `#page-login` stays visible, `#login-error` is visible with non-empty text, and the "Available Rooms" heading is not visible.
+- **Field error check:** wherever an Expected Result says "`#err-<field>` visible", it means visible with non-empty text, with no exact wording.
 - **Correct discounted prices** (R3): Deluxe $103.20, Superior $80.10, Family Suite $169.15, Penthouse $284.05.
+
+### Expected results per build
+
+| Tag | `booknow-broken` | `booknow-fixed` |
+| --- | --- | --- |
+| untagged | pass | pass |
+| `@regression` | fail (seeded bugs) | pass |
+| `@regression @known-defect` | fail | fail (real defect outside the seeded set): TC-CONF-14 |
+| `@open-question` | varies | varies, waiting for product-owner answers |
+
+A green run means: every test on `booknow-fixed` passes when run with `--grep-invert "@open-question|@known-defect"`. `@open-question` and `@known-defect` tests still run, and their results are reported, but they don't count towards pass/fail.
 
 ---
 
@@ -242,12 +257,12 @@ Status: APPROVED
 - **Preconditions:** Logged in.
 - **Steps:**
   1. Observe `#page-rooms`.
-- **Expected Result:** "Available Rooms" heading visible; `#rooms-grid .room-card` has count 4 with names Deluxe Room, Superior Room, Family Suite, Penthouse Suite (current `ROOMS` fixture).
+- **Expected Result:** "Available Rooms" heading visible; `#rooms-grid .room-card` has count 4 with names Deluxe Room, Superior Room, Family Suite, Penthouse Suite. Fixture assertion: the count and names come from the app's `ROOMS` data, not from the spec (R1 says only "grid of available rooms").
 
 #### [TC-ROOMS-02] Every room card shows all required elements
 - **Category:** Positive
 - **Requirement:** R2
-- **Regression Flag:** None (presence only; content defects are in TC-ROOMS-05 and TC-ROOMS-06)
+- **Regression Flag:** None (presence and format only; content defects are in TC-ROOMS-05 and TC-ROOMS-06, and TC-ROOMS-04 checks that the badge and both prices agree)
 - **Preconditions:** Logged in.
 - **Steps:**
   1. For each of the 4 room names, take `card(name)`.
@@ -262,15 +277,16 @@ Status: APPROVED
   1. For each room name, click `card(name).getByRole('button', { name: 'Select Room' })`.
 - **Expected Result:** "Complete Your Booking" heading visible and `#booking-summary .summary-room-name` has exact text equal to the selected room name.
 
-#### [TC-ROOMS-04] Discounted price on each card equals price × (1 − discount% / 100)
+#### [TC-ROOMS-04] Discounted price value on each card equals price × (1 − discount% / 100)
 - **Category:** Positive
 - **Requirement:** R3
 - **Regression Flag:** Planned Regression: Rooms S1 — `calcDiscountedBuggy` divides by 1000 (e.g. Deluxe shows $126.42)
 - **Preconditions:** Logged in.
 - **Steps:**
-  1. For each card, read `.price-original` and the discount badge.
-  2. Read `card(name).locator('.price-discounted')`.
-- **Expected Result:** Discounted price text equals: Deluxe `$103.20/night`, Superior `$80.10/night`, Family Suite `$169.15/night`, Penthouse `$284.05/night` (each also equals the formula applied to the card's own price and badge).
+  1. For each card, read the original price `P` from `.price-original` (`$P/night`) and the discount `d` from `.badge-discount` (`d% OFF`).
+  2. Calculate `P × (1 − d / 100)` to two decimals (in whole cents, to avoid floating-point rounding).
+  3. Read `card(name).locator('.price-discounted')`.
+- **Expected Result:** Each card's discounted price text equals `$<calculated>/night`, so the formula holds for what the card itself shows. With the current data that gives Deluxe `$103.20`, Superior `$80.10`, Family Suite `$169.15`, Penthouse `$284.05` (see Conventions), but the test does not hard-code these values.
 
 #### [TC-ROOMS-05] Every room card image loads
 - **Category:** Positive
@@ -281,14 +297,14 @@ Status: APPROVED
   1. For each card, evaluate `naturalWidth` on `card(name).locator('.room-img-wrap img')`.
 - **Expected Result:** `naturalWidth > 0` for all 4 images.
 
-#### [TC-ROOMS-06] Every room card description is fully readable
+#### [TC-ROOMS-06] No room card description is cut off sideways
 - **Category:** Positive
 - **Requirement:** R2
 - **Regression Flag:** Planned Regression: Rooms S5 — Family Suite description is clipped mid-word (`overflow-bug` class)
 - **Preconditions:** Logged in. Mouse moved off the cards.
 - **Steps:**
   1. For each card, evaluate `scrollWidth` and `clientWidth` on `card(name).locator('.room-desc')`.
-- **Expected Result:** `scrollWidth <= clientWidth` for every description (no hidden horizontal overflow). `toHaveText` alone is not enough because the DOM text is complete.
+- **Expected Result:** `scrollWidth <= clientWidth` for every description (no hidden horizontal overflow, so no line is cut mid-word). `toHaveText` alone is not enough because the DOM text is complete. A clamp to a few whole lines at the bottom (as `booknow-fixed` does on purpose) is allowed: R2 only requires that a description is present.
 
 #### [TC-ROOMS-07] Browser tab title is "BookNow — Hotel Room Booking" on every page
 - **Category:** Positive
@@ -311,14 +327,14 @@ Status: APPROVED
   1. Run `page.evaluate(() => showPage('rooms'))`.
 - **Expected Result:** `#page-login` visible; `#page-rooms` hidden.
 
-#### [TC-ROOMS-09] Discounted prices keep two decimals, including trailing zeros
+#### [TC-ROOMS-09] Discounted price format on every card is `$<amount>/night` with exactly two decimals
 - **Category:** Edge
 - **Requirement:** R3
-- **Regression Flag:** Planned Regression: Rooms S1 — values are wrong (format is correct)
+- **Regression Flag:** None (the broken build shows wrong values, but always with two decimals, e.g. `$126.42/night`)
 - **Preconditions:** Logged in.
 - **Steps:**
-  1. Read `.price-discounted` on the Deluxe Room and Superior Room cards (results with a trailing zero).
-- **Expected Result:** Deluxe shows `$103.20/night` (not `$103.2`) and Superior shows `$80.10/night` (not `$80.1`).
+  1. Read `.price-discounted` on every card.
+- **Expected Result:** Every text matches `/^\$\d+\.\d{2}\/night$/`, so a trailing zero is never dropped (`$80.10`, not `$80.1`). This case checks only the format; TC-ROOMS-04 checks the value.
 
 #### [TC-ROOMS-10] Double-clicking Select Room opens the booking form for that room only
 - **Category:** Edge
@@ -416,8 +432,8 @@ Status: APPROVED
 - **Regression Flag:** Planned Regression: Booking S2 — `buggyUpdateTotal()` is empty, nights frozen at 1
 - **Preconditions:** On booking form for Deluxe Room.
 - **Steps:**
-  1. Fill `#book-checkin` with `2026-12-01`.
-  2. Fill `#book-checkout` with `2026-12-04`.
+  1. Fill `#book-checkin` with `D`.
+  2. Fill `#book-checkout` with `D+3`.
 - **Expected Result:** `#summary-nights` has text `3`. (Re-query the locator; the summary is re-rendered.)
 
 #### [TC-BOOK-05] Estimated total equals discounted price per night × nights
@@ -426,27 +442,27 @@ Status: APPROVED
 - **Regression Flag:** Planned Regression: Booking S2 (nights frozen) and Rooms S1 (wrong discount)
 - **Preconditions:** On booking form for Deluxe Room.
 - **Steps:**
-  1. Fill `#book-checkin` with `2026-12-01` and `#book-checkout` with `2026-12-04`.
+  1. Fill `#book-checkin` with `D` and `#book-checkout` with `D+3`.
 - **Expected Result:** `#summary-total` has text `$309.60` (3 × $103.20).
 
-#### [TC-BOOK-06] Valid booking with allowed phone punctuation is accepted and confirmed
+#### [TC-BOOK-06] Valid booking with a phone using +, spaces, parentheses and hyphens is accepted
 - **Category:** Positive
 - **Requirement:** B6, C1
 - **Regression Flag:** None
 - **Preconditions:** On booking form for Superior Room.
 - **Steps:**
-  1. Fill `#book-fname` `Jane`, `#book-lname` `Doe`, `#book-email` `jane@example.com`, `#book-phone` `+44 (20) 7946-0958`, `#book-checkin` `2026-12-01`, `#book-checkout` `2026-12-04`, `#book-guests` `2`.
+  1. Fill `#book-fname` `Jane`, `#book-lname` `Doe`, `#book-email` `jane@example.com`, `#book-phone` `+44 (20) 7946-0958`, `#book-checkin` `D`, `#book-checkout` `D+3`, `#book-guests` `2`.
   2. Click `getByRole('button', { name: 'Book Now' })`.
 - **Expected Result:** "Booking Confirmed!" heading visible; `#page-booking` hidden; all `#err-*` hidden.
 
-#### [TC-BOOK-07] Empty submission is rejected with all seven per-field errors
+#### [TC-BOOK-07] Empty submission with every field cleared (Guests too) shows all seven per-field errors
 - **Category:** Negative
 - **Requirement:** B4
 - **Regression Flag:** Planned Regression: Booking S1 — `buggyPlaceBooking()` only calls `showPage('confirm')`
 - **Preconditions:** On booking form for Deluxe Room; all fields empty (clear `#book-guests` too).
 - **Steps:**
   1. Click **Book Now**.
-- **Expected Result:** "Complete Your Booking" heading still visible; "Booking Confirmed!" not visible; visible errors: `#err-fname` "First name is required", `#err-lname` "Last name is required", `#err-email` "Valid email is required", `#err-phone` "Phone number is required (digits only)", `#err-checkin` "Check-in date is required", `#err-checkout` "Check-out date must be after check-in", `#err-guests` "At least 1 guest is required".
+- **Expected Result:** "Complete Your Booking" heading still visible; "Booking Confirmed!" not visible; all seven of `#err-fname`, `#err-lname`, `#err-email`, `#err-phone`, `#err-checkin`, `#err-checkout`, `#err-guests` visible with non-empty text (wording: OPEN QUESTION).
 
 #### [TC-BOOK-08] Each blank required field is rejected with its own error
 - **Category:** Negative
@@ -457,7 +473,7 @@ Status: APPROVED
   1. Fill valid booking data.
   2. Clear one field: `fname`, `lname`, `email`, `phone`, `checkin`, `checkout`, `guests` (one per row).
   3. Click **Book Now**.
-- **Expected Result:** Stays on booking form; only the matching `#err-<field>` is visible, with its text from TC-BOOK-07; the other six `#err-*` are hidden.
+- **Expected Result:** Stays on booking form; only the matching `#err-<field>` is visible (non-empty text); the other six `#err-*` are hidden.
 
 #### [TC-BOOK-09] Booking rejects emails missing the @ or the domain
 - **Category:** Negative
@@ -467,7 +483,7 @@ Status: APPROVED
 - **Steps:**
   1. For each value `johnexample.com`, `john@`: fill `#book-email`.
   2. Click **Book Now**.
-- **Expected Result:** Stays on booking form; `#err-email` visible with "Valid email is required"; "Booking Confirmed!" not visible.
+- **Expected Result:** Stays on booking form; `#err-email` visible; "Booking Confirmed!" not visible.
 
 #### [TC-BOOK-10] Booking rejects phone numbers with letters or disallowed symbols
 - **Category:** Negative
@@ -477,9 +493,9 @@ Status: APPROVED
 - **Steps:**
   1. For each value `abcdefg`, `123#456*789`: fill `#book-phone`.
   2. Click **Book Now**.
-- **Expected Result:** Stays on booking form; `#err-phone` visible; "Booking Confirmed!" not visible. (The markup only has "Phone number is required"; assert visibility, not wording, for format errors.)
+- **Expected Result:** Stays on booking form; `#err-phone` visible; "Booking Confirmed!" not visible. (Phone-format wording: OPEN QUESTION.)
 
-#### [TC-BOOK-11] Booking rejects a phone number shorter than 7 characters
+#### [TC-BOOK-11] Booking rejects a clearly too-short phone number (5 characters)
 - **Category:** Negative
 - **Requirement:** B6
 - **Regression Flag:** Planned Regression: Booking S6 — `12345` accepted
@@ -495,7 +511,7 @@ Status: APPROVED
 - **Regression Flag:** Planned Regression: Booking S3 — check-out before check-in confirmed
 - **Preconditions:** On booking form for Deluxe Room with valid booking data.
 - **Steps:**
-  1. Fill `#book-checkin` `2026-12-05` and `#book-checkout` `2026-12-01`.
+  1. Fill `#book-checkin` `D+4` and `#book-checkout` `D`.
   2. Click **Book Now**.
 - **Expected Result:** Stays on booking form; `#err-checkout` visible; "Booking Confirmed!" not visible.
 
@@ -507,7 +523,7 @@ Status: APPROVED
 - **Steps:**
   1. Fill `#book-guests` with `-3`.
   2. Click **Book Now**.
-- **Expected Result:** Stays on booking form; `#err-guests` visible with "At least 1 guest is required".
+- **Expected Result:** Stays on booking form; `#err-guests` visible.
 
 #### [TC-BOOK-14] Booking form cannot be opened with showPage('booking') before login
 - **Category:** Negative
@@ -535,7 +551,7 @@ Status: APPROVED
 - **Regression Flag:** Planned Regression: Booking S3 — same-day check-out confirmed
 - **Preconditions:** On booking form for Deluxe Room with valid booking data.
 - **Steps:**
-  1. Fill `#book-checkin` and `#book-checkout` both with `2026-12-01`.
+  1. Fill `#book-checkin` and `#book-checkout` both with `D`.
   2. Click **Book Now**.
 - **Expected Result:** Stays on booking form; `#err-checkout` visible; "Booking Confirmed!" not visible.
 
@@ -545,7 +561,7 @@ Status: APPROVED
 - **Regression Flag:** Planned Regression: Rooms S1 — total uses the wrong discounted price
 - **Preconditions:** On booking form for Deluxe Room with valid booking data.
 - **Steps:**
-  1. Fill `#book-checkin` `2026-12-01` and `#book-checkout` `2026-12-02`.
+  1. Fill `#book-checkin` `D` and `#book-checkout` `D+1`.
   2. Check the summary, then click **Book Now**.
 - **Expected Result:** `#summary-nights` = `1`, `#summary-total` = `$103.20`, `#err-checkout` hidden, and "Booking Confirmed!" visible after Book Now.
 
@@ -557,7 +573,7 @@ Status: APPROVED
 - **Steps:**
   1. Fill `#book-guests` with `0`.
   2. Click **Book Now**.
-- **Expected Result:** Stays on booking form; `#err-guests` visible with "At least 1 guest is required".
+- **Expected Result:** Stays on booking form; `#err-guests` visible.
 
 #### [TC-BOOK-19] Booking accepts the minimum of one guest
 - **Category:** Edge
@@ -569,10 +585,10 @@ Status: APPROVED
   2. Click **Book Now**.
 - **Expected Result:** "Booking Confirmed!" visible; `#err-guests` was not shown.
 
-#### [TC-BOOK-20] Phone length boundary: 7 characters accepted, 6 rejected
+#### [TC-BOOK-20] Phone length boundary: exactly 7 characters accepted, 6 rejected
 - **Category:** Edge
 - **Requirement:** B6
-- **Regression Flag:** Planned Regression (row B only): Booking S6 — short phones accepted (explored with `12345`; the 6/7 boundary is not explored). Row A (7 characters accepted) passes on both builds, so it is not tagged `@regression`. Row B also covers TC-BOOK-11
+- **Regression Flag:** Planned Regression (row B only): Booking S6 — short phones accepted (explored with `12345`; the 6/7 boundary is not explored). Row A (7 characters accepted) passes on both builds, so it is not tagged `@regression`. TC-BOOK-11 tests a value well inside the invalid range; this case tests the edge
 - **Preconditions:** On booking form for Deluxe Room with valid booking data (fresh login per row).
 - **Steps:**
   1. Row A: fill `#book-phone` with `1234567`, click **Book Now**.
@@ -587,7 +603,7 @@ Status: APPROVED
 - **Steps:**
   1. Fill `#book-email` with `     `.
   2. Click **Book Now**.
-- **Expected Result:** Stays on booking form; `#err-email` visible with "Valid email is required".
+- **Expected Result:** Stays on booking form; `#err-email` visible.
 
 #### [TC-BOOK-22] Booking rejects a phone number made of spaces only
 - **Category:** Edge
@@ -638,8 +654,8 @@ Status: APPROVED
 - **Regression Flag:** Planned Regression: Booking S2 (nights frozen) and Rooms S1 (wrong price)
 - **Preconditions:** On booking form for Superior Room.
 - **Steps:**
-  1. Fill `#book-checkin` `2026-12-01`, `#book-checkout` `2026-12-04`.
-  2. Change `#book-checkout` to `2026-12-06`.
+  1. Fill `#book-checkin` `D`, `#book-checkout` `D+3`.
+  2. Change `#book-checkout` to `D+5`.
 - **Expected Result:** After step 1: `#summary-nights` = `3`, `#summary-total` = `$240.30`. After step 2: `#summary-nights` = `5`, `#summary-total` = `$400.50`.
 
 #### [TC-BOOK-27] Summary does not invent a night count before dates are picked
@@ -692,7 +708,7 @@ Status: APPROVED
 - **Regression Flag:** Open Question (`@open-question`): Booking S8 — past dates accepted (`2025-01-01` → `2025-01-03`). Also accepted on `booknow-fixed`
 - **Preconditions:** On booking form for Deluxe Room with valid booking data.
 - **Steps:**
-  1. Fill `#book-checkin` `2025-01-01` and `#book-checkout` `2025-01-03`.
+  1. Fill `#book-checkin` `T-30` and `#book-checkout` `T-28`.
   2. Click **Book Now**.
 - **Expected Result:** Proposed: stays on booking form; `#err-checkin` visible.
 
@@ -733,9 +749,10 @@ Status: APPROVED
 - **Preconditions:** On booking form for Deluxe Room (fresh login per row). Run with `test.use({ timezoneId: 'Europe/Berlin' })` so the DST row is deterministic.
 - **Steps:**
   1. For each row, fill `#book-checkin` and `#book-checkout`:
-     - Year boundary: `2026-12-30` → `2027-01-02`
-     - Leap day: `2028-02-28` → `2028-03-01`
-     - DST start (Berlin, 2027-03-28): `2027-03-27` → `2027-03-29`
+     - Year boundary: Dec 30 → Jan 2 of the next year boundary at least a week away
+     - Leap day: Feb 28 → Mar 1 of the next leap year at least a week away
+     - DST start: the Saturday → Monday around the next EU summer-time start (last Sunday of March) at least a week away
+   (These dates are fixed by the calendar, so they are computed at run time as the next upcoming occurrence.)
 - **Expected Result:** Year boundary: `#summary-nights` = `3`, `#summary-total` = `$309.60`. Leap day: `2`, `$206.40`. DST: `2`, `$206.40`.
 
 #### [TC-BOOK-36] Switching to another room updates the summary to the new room's price and total
@@ -744,9 +761,9 @@ Status: APPROVED
 - **Regression Flag:** Planned Regression: Rooms S1 (wrong price) and Booking S2 (nights frozen)
 - **Preconditions:** On booking form for Deluxe Room.
 - **Steps:**
-  1. Fill `#book-checkin` `2026-12-01` and `#book-checkout` `2026-12-04`.
+  1. Fill `#book-checkin` `D` and `#book-checkout` `D+3`.
   2. Click `page.locator('#main-navbar').getByText('Rooms', { exact: true })`, then Select Room on Penthouse Suite.
-  3. Fill `#book-checkin` `2026-12-01` and `#book-checkout` `2026-12-04` again (so the result doesn't depend on TC-CONF-10).
+  3. Fill `#book-checkin` `D` and `#book-checkout` `D+3` again (so the result doesn't depend on TC-CONF-10).
 - **Expected Result:** `.summary-room-name` = `Penthouse Suite`; Price per night row contains `$284.05`; `#summary-nights` = `3`; `#summary-total` = `$852.15`; `#booking-summary` does not contain `Deluxe Room` or `$103.20`.
 
 #### [TC-BOOK-37] Correcting a rejected field and resubmitting confirms the booking
@@ -758,7 +775,7 @@ Status: APPROVED
   1. Click **Book Now**.
   2. Fill `#book-fname` with `John`.
   3. Click **Book Now**.
-- **Expected Result:** After step 1: "Complete Your Booking" visible and `#err-fname` visible with text "First name is required". After step 3: "Booking Confirmed!" visible.
+- **Expected Result:** After step 1: "Complete Your Booking" visible and `#err-fname` visible. After step 3: "Booking Confirmed!" visible.
 
 #### [TC-BOOK-38] Double-clicking Book Now on an empty form still rejects it
 - **Category:** Negative
@@ -767,7 +784,7 @@ Status: APPROVED
 - **Preconditions:** On booking form for Deluxe Room; all fields empty (clear `#book-guests` too).
 - **Steps:**
   1. Double-click `getByRole('button', { name: 'Book Now' })`.
-- **Expected Result:** "Complete Your Booking" visible; `#page-confirm` hidden; all seven `#err-*` visible with the texts listed in TC-BOOK-07.
+- **Expected Result:** "Complete Your Booking" visible; `#page-confirm` hidden; all seven `#err-*` visible.
 
 ---
 
@@ -775,7 +792,7 @@ Status: APPROVED
 
 Status: APPROVED
 
-#### [TC-CONF-01] Valid booking shows the confirmation page
+#### [TC-CONF-01] Valid booking with the standard guest data shows the confirmation page
 - **Category:** Positive
 - **Requirement:** C1
 - **Regression Flag:** None
@@ -792,7 +809,7 @@ Status: APPROVED
 - **Steps:**
   1. Click **Book Now**.
   2. Read `#confirm-ref`.
-- **Expected Result:** `#confirm-ref` visible with text matching `/BKN-\d{6}$/` (exactly 6 digits).
+- **Expected Result:** `#confirm-ref` visible with text matching `/(?:^|\s)BKN-\d{6}$/`: the reference is a whole token, exactly `BKN-` plus 6 digits, with nothing attached before or after it. A label in front (e.g. "Booking Reference: ") is allowed, because the spec gives no label wording.
 
 #### [TC-CONF-03] Confirmation summary matches the submitted booking
 - **Category:** Positive
@@ -802,7 +819,7 @@ Status: APPROVED
 - **Steps:**
   1. Click **Book Now**.
   2. Read each `#confirm-summary .confirm-row`.
-- **Expected Result:** Guest row contains `John Smith`; Email `john@example.com`; Room `Superior Room`; Check-in `2026-12-01`; Check-out `2026-12-04`; Nights `3`; `.confirm-row.total-row` contains `$240.30` (3 × $80.10, equal to the form's Estimated Total).
+- **Expected Result:** Guest row contains `John Smith`; Email `john@example.com`; Room `Superior Room`; Check-in `D`; Check-out `D+3`; Nights `3`; `.confirm-row.total-row` contains `$240.30` (3 × $80.10, equal to the form's Estimated Total).
 
 #### [TC-CONF-04] Browse More Rooms returns to the Available Rooms page
 - **Category:** Positive
@@ -813,7 +830,7 @@ Status: APPROVED
   1. Click `getByRole('button', { name: 'Browse More Rooms' })`.
 - **Expected Result:** "Available Rooms" heading visible; `#rooms-grid .room-card` count 4; `#page-confirm` hidden.
 
-#### [TC-CONF-05] An empty booking does not reach the confirmation page
+#### [TC-CONF-05] Empty submission with Guests left at the default 1 does not reach the confirmation page
 - **Category:** Negative
 - **Requirement:** C1, B4
 - **Regression Flag:** Planned Regression: Confirmation S3 — "Booking Confirmed!" shown for an empty booking
@@ -848,9 +865,9 @@ Status: APPROVED
 - **Preconditions:** On the confirmation page after a valid Superior Room booking.
 - **Steps:**
   1. Store the text of `#confirm-ref`.
-  2. Click **Browse More Rooms**, select Penthouse Suite, overwrite every field: `Anna` / `Lee` / `anna.lee@example.com` / `(555) 123-4567` / `2027-01-10` / `2027-01-15` / `3`.
+  2. Click **Browse More Rooms**, select Penthouse Suite, overwrite every field: `Anna` / `Lee` / `anna.lee@example.com` / `(555) 123-4567` / `T+45` / `T+50` / `3`.
   3. Click **Book Now**; re-query `#confirm-ref`.
-- **Expected Result:** Both references match `/BKN-\d{6}$/`, and the second differs from the first.
+- **Expected Result:** Both references match the TC-CONF-02 format, and the second differs from the first.
 
 #### [TC-CONF-09] Second booking's confirmation shows the second booking's data
 - **Category:** Edge
@@ -859,7 +876,7 @@ Status: APPROVED
 - **Preconditions:** Same as TC-CONF-08, steps 1–3 completed.
 - **Steps:**
   1. Re-query `#confirm-summary .confirm-row`.
-- **Expected Result:** Guest `Anna Lee`; Email `anna.lee@example.com`; Room `Penthouse Suite`; Check-in `2027-01-10`; Check-out `2027-01-15`; Nights `5`; Total `$1420.25` (5 × $284.05). No row contains `John Smith` or `Superior Room`.
+- **Expected Result:** Guest `Anna Lee`; Email `anna.lee@example.com`; Room `Penthouse Suite`; Check-in `T+45`; Check-out `T+50`; Nights `5`; Total `$1420.25` (5 × $284.05). No row contains `John Smith` or `Superior Room`.
 
 #### [TC-CONF-10] Booking form is empty when starting a new booking
 - **Category:** Edge
@@ -904,7 +921,7 @@ Status: APPROVED
 #### [TC-CONF-14] Confirmation shows guest names with HTML characters as plain text
 - **Category:** Edge
 - **Requirement:** C3
-- **Regression Flag:** Planned Regression: Confirmation S1 — `#confirm-summary` doesn't exist in the broken build (HTML rendering itself not explored)
+- **Regression Flag:** Planned Regression. On `booknow-broken` it fails because `#confirm-summary` doesn't exist (Confirmation S1). **It also fails on `booknow-fixed`**: the guest name is rendered as markup (`<i>Test</i>` shows as italic "Test"). This is a real defect in both builds, beyond the seeded set. Tagged `@known-defect`, so it is excluded from the pass/fail gate until the defect is fixed.
 - **Preconditions:** On booking form for Superior Room with valid booking data.
 - **Steps:**
   1. Fill `#book-fname` with `Anna` and `#book-lname` with `O'Brien <i>Test</i>`.
@@ -952,8 +969,7 @@ None. All 29 in-scope requirements have at least one case:
 | C4 | CONF-04 |
 
 Partially covered (assertions weaker than ideal until `booknow-fixed` is checked):
-- **L7:** the login error wording is unknown, so cases assert visibility and non-empty text only.
-- **B6:** the markup has no distinct phone-format message, so format cases assert `#err-phone` visibility only.
+- **L4, L7, B4–B8:** the spec gives no error wording, so every error case asserts visibility and non-empty text only (see "Open questions: error wording").
 - **C3:** "total charged" is assumed to equal the form's Estimated Total.
 
 ### (b) App behavior seen in exploration that no requirement covers
@@ -1011,30 +1027,69 @@ Review of the draft against `requirements.md`, `qa-exploration-notes.md` and the
 | TC-CONF-09 | Edge | Positive | Core C3 behavior on a second normal booking |
 | TC-CONF-13 | Edge | Positive | Copy check, not a boundary |
 
+**Decision (2026-11-30):** all current labels are kept.
+
 ### Flagged: duplicates and overlaps
 
 - **TC-ROOMS-09 is fully covered by TC-ROOMS-04**, which already asserts the exact strings `$103.20/night` and `$80.10/night`. Merge or drop.
 - **TC-CONF-05 and TC-BOOK-07** test the same action (empty Book Now). They differ only in whether Guests is cleared. Keep one or state the difference in the title.
 - **TC-BOOK-06 and TC-CONF-01** are both "valid booking → confirmation". BOOK-06 adds phone punctuation, so consider renaming CONF-01 or making it reuse BOOK-06.
 - **TC-BOOK-11 (`12345`) and TC-BOOK-20 row B (`123456`)** overlap. BOOK-20 is the stronger boundary.
+
+**Decision (2026-11-30):** none of the four pairs are duplicates. Each case stays, and has its own test. The titles now say how the cases differ:
+- ROOMS-04 checks the discounted price *value*. ROOMS-09 checks its *format* (two decimals) on every card.
+- BOOK-07 checks the seven error messages with every field cleared. CONF-05 checks that an empty form with Guests at the default 1 never reaches the confirmation page.
+- BOOK-06 checks that a phone with allowed punctuation is accepted. CONF-01 checks that the standard valid booking reaches the confirmation page.
+- BOOK-11 tests a value well inside the invalid range (5 characters). BOOK-20 tests the 6/7 boundary.
 - **TC-LOGIN-11, ROOMS-08, BOOK-14 and CONF-07** share one root cause (no guard in `showPage()`). This is intentional (one per protected page), but expect one bug to fail four cases.
 
 ### Flagged: expected results not exact or not deterministic
 
-- **TC-LOGIN-04 to 09, 12, 15, 17, 20:** login error check uses `toHaveText(/\S/)` because the wording is unknown. **OPEN QUESTION:** what is the exact login error text? Confirm on `booknow-fixed`, then pin it.
+- **TC-LOGIN-04 to 09, 12, 15, 17, 20:** login error check uses `toHaveText(/\S/)` because the wording is unknown. **OPEN QUESTION:** what is the exact login error text? Pin it only once the product owner supplies the copy (EW-1).
 - **TC-BOOK-10, 11, 20, 22:** assert `#err-phone` visible, no text. The only message in the markup is "Phone number is required", which is wrong for a format error. **OPEN QUESTION:** what is the phone-format message?
 - **TC-BOOK-12, 16:** assert `#err-checkout` visible, no text. The only message is "Check-out date is required". **OPEN QUESTION:** what is the date-order message?
+
+**Decision (2026-11-30):** option (b). No case pins error wording. Every error, login and booking alike, is asserted as visible with non-empty text, and the wording stays open (list below). The required-field texts previously pinned in TC-BOOK-07 were taken from `booknow-fixed`, not from the spec, and were removed. In particular, "Check-out date must be after check-in" is **not** the intended copy for an *empty* check-out; `requirements.md` has no copy for it, so it is unresolved.
+
+### Open questions: error wording
+
+`requirements.md` asks for error messages (L4 "rejected with an error message", L7 "shows an error message", B4 "per-field errors") but never gives their text. These stay open until the product owner supplies the copy. The cases assert visibility and non-empty text until then.
+
+| # | Message | Cases | Status |
+|---|---|---|---|
+| EW-1 | Login error (empty fields, wrong password, unknown email, bad email format) | LOGIN-04 to 09, 12, 15, 17, 20 | Open |
+| EW-2 | Required-field message for each booking field (first name, last name, email, phone, check-in, check-out, guests) | BOOK-07, 08, 23, 37, 38, CONF-05 | Open |
+| EW-3 | Required-field message for an **empty check-out**. Not "Check-out date must be after check-in", which is a date-order message | BOOK-07, BOOK-08 (checkout row) | Open (spec has no copy) |
+| EW-4 | Email-format message (missing @ or domain, spaces only, no top-level domain) | BOOK-09, 21, 24 | Open |
+| EW-5 | Phone-format message (letters or symbols, fewer than 7 characters, spaces only) | BOOK-10, 11, 20, 22 | Open |
+| EW-6 | Date-order message (check-out before or on the check-in date) | BOOK-12, 16 | Open |
+| EW-7 | Guests message (0, negative, fractional) | BOOK-13, 18, 25 | Open |
+| EW-8 | Past check-in message, if past dates are rejected (depends on the BOOK-31 open question) | BOOK-31 | Open |
 - **TC-BOOK-19:** "`#err-guests` was not shown" can't be checked after leaving the page. Assert `toBeHidden()` before clicking Book Now, or rely on confirmation alone.
 - **TC-LOGIN-11, TC-CONF-06, TC-BOOK-15, TC-BOOK-28:** steps branch on the build ("if visible…", "on builds with a reference…"). On `booknow-fixed`, LOGIN-11 passes without clicking anything. Use one path: for LOGIN-11/CONF-06, click with `{ force: true }` or call `showPage`; for BOOK-28, always assert `#confirm-ref` count 1.
 - **TC-ROOMS-14:** "Press Tab repeatedly" has no fixed count. Define it, e.g. Tab from `body` up to N times and assert both elements were focused.
-- **TC-ROOMS-01:** count 4 comes from the `ROOMS` fixture, not the spec (R1 says only "grid of available rooms"). Acceptable, but mark it as a fixture assertion.
+- **TC-ROOMS-01:** count 4 comes from the `ROOMS` fixture, not the spec (R1 says only "grid of available rooms"). Acceptable, but mark it as a fixture assertion. **Resolved (2026-11-30):** marked in the case and in the test.
 - **TC-CONF-12:** steps ("Look for a logout control") and expected ("To be confirmed") aren't checkable. Leave it unautomated until the open question is answered.
 - **TC-CONF-09:** `$1420.25`. The thousands-separator format is unknown (`$1,420.25`?). **OPEN QUESTION.**
 - **TC-CONF-03 / 09:** assume "Total Charged" = Estimated Total. **OPEN QUESTION** (already listed in Coverage Gaps).
 
+**Decision (2026-11-30): assertions now check what their titles promise.**
+- **TC-ROOMS-04** calculates the expected discounted price from each card's own original price and badge, instead of comparing against four hard-coded values. This also covers the badge value that TC-ROOMS-02 checks only for format.
+- **TC-ROOMS-06** is narrowed to the actual defect: text cut off sideways (mid-line). A bottom clamp to whole lines is allowed, so the case passes on `booknow-fixed`.
+- **TC-CONF-02 / 08** anchor the reference format, so nothing can be attached before or after `BKN-######`.
+- **TC-CONF-14** flag updated: it fails on both builds (a real defect, not a seeded one).
+- **TC-CONF-03 / 09** totals stay open questions (list below).
+
+### Open questions: confirmation totals
+
+| # | Question | Cases | Proposed answer | Status |
+|---|---|---|---|---|
+| CT-1 | Is "Total Charged" on the confirmation page the same amount as the form's Estimated Total? | CONF-03, CONF-09 | Yes: total charged = discounted price × nights | Open |
+| CT-2 | How are totals of $1,000 or more formatted: `$1420.25` or `$1,420.25`? | CONF-09 | `$1420.25` (same format as the form's `$<amount>` with two decimals) | Open |
+
 ### Flagged: cross-cutting risks
 
-- **Hard-coded dates will soon be in the past.** The shared valid data uses `2026-12-01`, six days from today. If the BOOK-31 open question ends in "past dates are rejected", every case using valid booking data will start failing after 2026-12-01. Build dates relative to today in the fixture.
+- **Hard-coded dates will soon be in the past.** The shared valid data uses `2026-12-01`, six days from today. If the BOOK-31 open question ends in "past dates are rejected", every case using valid booking data will start failing after 2026-12-01. Build dates relative to today in the fixture. **Resolved (2026-11-30):** the doc and the tests use dates relative to today (`D` = today + 30 days; see Conventions).
 - **Spec questions with `Regression Flag: None`** (LOGIN-13, LOGIN-14, BOOK-29, 30, 32, CONF-12, CONF-13). Skill §4 says every documented deviation gets a Planned Regression flag. These are spec questions rather than defects, so `None` is defensible, but update the flag once each question is answered. **Resolved:** these cases (except CONF-12, which is not automated) and every case with a proposed open-question answer are now flagged Open Question (`@open-question`).
 - **Format deviation:** every case adds a `Requirement:` line, and open-question cases add an `Open Question:` line. Neither field is in the skill schema; both were requested in the original design prompt. Update the skill if they should stay.
 - **Implementation coupling:** TC-LOGIN-19 reads the `isLoggedIn` global. It will break if the variable is renamed.

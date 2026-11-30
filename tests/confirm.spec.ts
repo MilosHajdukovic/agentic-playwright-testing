@@ -2,7 +2,11 @@ import { test, expect } from './fixtures';
 import type { BookingData } from './pages/BookingPage';
 import { stay } from './support/dates';
 
-const REFERENCE_FORMAT = /BKN-\d{6}$/;
+/**
+ * C2: `BKN-` + exactly 6 digits, as a whole token: nothing glued on before or after.
+ * A label in front (e.g. "Booking Reference: ") is allowed; the spec gives no label wording.
+ */
+const REFERENCE_FORMAT = /(?:^|\s)BKN-\d{6}$/;
 
 test.describe('Confirmation', () => {
   // Cases that start on the confirmation page request `confirmedBooking` (Superior Room, valid data).
@@ -112,7 +116,7 @@ test.describe('Confirmation', () => {
   // ── Negative ────────────────────────────────────────────────────────────
 
   test(
-    'TC-CONF-05 @regression an empty booking with Guests left at the default 1 does not reach the confirmation page',
+    'TC-CONF-05 @regression empty submission with Guests left at the default 1 does not reach the confirmation page',
     async ({ openBookingForm, bookingPage, confirmPage }) => {
       // Differs from TC-BOOK-07: Guests keeps its default value of 1 instead of being cleared.
       await openBookingForm('Deluxe Room');
@@ -121,6 +125,8 @@ test.describe('Confirmation', () => {
 
       // The field error is what changes; the other checks were already true before the click.
       await expect(bookingPage.fieldError('fname')).toBeVisible();
+      // OPEN QUESTION: error wording is not specified; assert non-empty text only.
+      await expect(bookingPage.fieldError('fname')).toHaveText(/\S/);
       await expect(bookingPage.heading).toBeVisible();
       await expect(confirmPage.section).toBeAttached(); // toBeHidden alone passes if the section is gone
       await expect(confirmPage.section).toBeHidden();
@@ -210,7 +216,9 @@ test.describe('Confirmation', () => {
   });
 
   test(
-    'TC-CONF-14 @regression confirmation shows guest names with HTML characters as plain text',
+    // @known-defect: real defect in both builds (summary built with innerHTML), not a seeded bug.
+    // Still runs and still fails; only excluded from the CI pass/fail gate until it is fixed.
+    'TC-CONF-14 @regression @known-defect confirmation shows guest names with HTML characters as plain text',
     async ({ openBookingForm, bookingPage, confirmPage, validBooking }) => {
       const lastName = "O'Brien <i>Test</i>";
       await openBookingForm('Superior Room');
