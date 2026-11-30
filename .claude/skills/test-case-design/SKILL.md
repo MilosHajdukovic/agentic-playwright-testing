@@ -65,8 +65,8 @@ Every designed test case must strictly follow this structure:
 ### Title Formatting Rules
 - Titles must clearly state the **expected behavior**, not the test mechanics.
 - **Good:** `Login rejects empty password with validation error`
-- **Good:** `Cart prevents quantity decrement below 1`
-- **Good:** `Checkout blocks card submission with expired date`
+- **Good:** `Booking form rejects check-out date before check-in date`
+- **Good:** `Booking summary updates nights when the stay dates change`
 - **Bad:** `Test Password Field`
 - **Bad:** `Negative Test 2`
 
