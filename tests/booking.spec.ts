@@ -17,17 +17,6 @@ import {
   stay,
 } from './support/dates';
 
-/** Required-field messages (TC-BOOK-07), as shown by booknow-fixed. */
-const REQUIRED_MESSAGES: Record<BookingField, string> = {
-  fname: 'First name is required',
-  lname: 'Last name is required',
-  email: 'Valid email is required',
-  phone: 'Phone number is required (digits only)',
-  checkin: 'Check-in date is required',
-  checkout: 'Check-out date must be after check-in',
-  guests: 'At least 1 guest is required',
-};
-
 /** Maps each field ID to its key in GuestDetails, for clearing one field at a time. */
 const FIELD_KEYS: Record<BookingField, keyof GuestDetails> = {
   fname: 'firstName',
@@ -45,10 +34,19 @@ async function expectBookingRejected(bookingPage: BookingPage, confirmPage: Conf
   await expect(confirmPage.heading).toBeHidden();
 }
 
+/**
+ * The field's error is shown with some text.
+ * OPEN QUESTION: requirements.md gives no error wording (required, format or date order),
+ * so no exact text is asserted, only that the message is not empty.
+ */
+async function expectFieldError(bookingPage: BookingPage, field: BookingField) {
+  await expect(bookingPage.fieldError(field)).toBeVisible();
+  await expect(bookingPage.fieldError(field)).toHaveText(/\S/);
+}
+
 async function expectAllRequiredErrors(bookingPage: BookingPage) {
   for (const field of BOOKING_FIELDS) {
-    await expect(bookingPage.fieldError(field)).toBeVisible();
-    await expect(bookingPage.fieldError(field)).toHaveText(REQUIRED_MESSAGES[field]);
+    await expectFieldError(bookingPage, field);
   }
 }
 
@@ -118,7 +116,7 @@ test.describe('Booking Form', () => {
     await expect(bookingPage.summaryTotal).toHaveText('$309.60'); // 3 × $103.20
   });
 
-  test('TC-BOOK-06 valid booking with allowed phone punctuation is accepted and confirmed', async ({
+  test('TC-BOOK-06 valid booking with a phone using +, spaces, parentheses and hyphens is accepted', async ({
     openBookingForm,
     bookingPage,
     confirmPage,
@@ -191,8 +189,7 @@ test.describe('Booking Form', () => {
 
     await bookingPage.submit();
     await expect(bookingPage.heading).toBeVisible();
-    await expect(bookingPage.fieldError('fname')).toBeVisible();
-    await expect(bookingPage.fieldError('fname')).toHaveText(REQUIRED_MESSAGES.fname);
+    await expectFieldError(bookingPage, 'fname');
 
     await bookingPage.firstNameInput.fill('John');
     await bookingPage.submit();
@@ -201,7 +198,7 @@ test.describe('Booking Form', () => {
 
   // ── Negative ────────────────────────────────────────────────────────────
 
-  test('TC-BOOK-07 @regression empty submission (Guests cleared too) is rejected with all seven per-field errors', async ({
+  test('TC-BOOK-07 @regression empty submission with every field cleared (Guests too) shows all seven per-field errors', async ({
     openBookingForm,
     bookingPage,
     confirmPage,
@@ -229,8 +226,7 @@ test.describe('Booking Form', () => {
       await bookingPage.submit();
 
       await expectBookingRejected(bookingPage, confirmPage);
-      await expect(bookingPage.fieldError(field)).toBeVisible();
-      await expect(bookingPage.fieldError(field)).toHaveText(REQUIRED_MESSAGES[field]);
+      await expectFieldError(bookingPage, field);
       for (const other of BOOKING_FIELDS.filter((f) => f !== field)) {
         await expect(bookingPage.fieldError(other)).toBeHidden();
       }
@@ -250,8 +246,7 @@ test.describe('Booking Form', () => {
       await bookingPage.submit();
 
       await expectBookingRejected(bookingPage, confirmPage);
-      await expect(bookingPage.fieldError('email')).toBeVisible();
-      await expect(bookingPage.fieldError('email')).toHaveText(REQUIRED_MESSAGES.email);
+      await expectFieldError(bookingPage, 'email');
     });
   }
 
@@ -268,12 +263,25 @@ test.describe('Booking Form', () => {
       await bookingPage.submit();
 
       await expectBookingRejected(bookingPage, confirmPage);
-      // OPEN QUESTION: phone-format error wording is not specified; assert visibility only.
-      await expect(bookingPage.fieldError('phone')).toBeVisible();
+      await expectFieldError(bookingPage, 'phone');
     });
   }
 
-  // TC-BOOK-11 (`12345`) is merged into TC-BOOK-20 row B (`123456`), the stronger boundary.
+  // A value well inside the invalid range; TC-BOOK-20 covers the 6/7 boundary.
+  test('TC-BOOK-11 @regression rejects a clearly too-short phone number (5 characters)', async ({
+    openBookingForm,
+    bookingPage,
+    confirmPage,
+    validBooking,
+  }) => {
+    await openBookingForm('Deluxe Room');
+    await bookingPage.fillForm({ ...validBooking, phone: '12345' });
+
+    await bookingPage.submit();
+
+    await expectBookingRejected(bookingPage, confirmPage);
+    await expectFieldError(bookingPage, 'phone');
+  });
 
   test('TC-BOOK-12 @regression rejects a check-out date before the check-in date', async ({
     openBookingForm,
@@ -288,8 +296,7 @@ test.describe('Booking Form', () => {
     await bookingPage.submit();
 
     await expectBookingRejected(bookingPage, confirmPage);
-    // OPEN QUESTION: date-order error wording is not specified; assert visibility only.
-    await expect(bookingPage.fieldError('checkout')).toBeVisible();
+    await expectFieldError(bookingPage, 'checkout');
   });
 
   test('TC-BOOK-13 @regression rejects a negative number of guests', async ({
@@ -304,8 +311,7 @@ test.describe('Booking Form', () => {
     await bookingPage.submit();
 
     await expectBookingRejected(bookingPage, confirmPage);
-    await expect(bookingPage.fieldError('guests')).toBeVisible();
-    await expect(bookingPage.fieldError('guests')).toHaveText(REQUIRED_MESSAGES.guests);
+    await expectFieldError(bookingPage, 'guests');
   });
 
   test('TC-BOOK-14 @regression booking form cannot be opened with showPage("booking") before login', async ({
@@ -375,8 +381,7 @@ test.describe('Booking Form', () => {
     await bookingPage.submit();
 
     await expectBookingRejected(bookingPage, confirmPage);
-    // OPEN QUESTION: date-order error wording is not specified; assert visibility only.
-    await expect(bookingPage.fieldError('checkout')).toBeVisible();
+    await expectFieldError(bookingPage, 'checkout');
   });
 
   test('TC-BOOK-17 @regression check-out one day after check-in is accepted as one night', async ({
@@ -408,8 +413,7 @@ test.describe('Booking Form', () => {
     await bookingPage.submit();
 
     await expectBookingRejected(bookingPage, confirmPage);
-    await expect(bookingPage.fieldError('guests')).toBeVisible();
-    await expect(bookingPage.fieldError('guests')).toHaveText(REQUIRED_MESSAGES.guests);
+    await expectFieldError(bookingPage, 'guests');
   });
 
   test('TC-BOOK-19 accepts the minimum of one guest', async ({
@@ -428,7 +432,7 @@ test.describe('Booking Form', () => {
     await expect(confirmPage.heading).toBeVisible();
   });
 
-  test('TC-BOOK-20 phone boundary row A: 7 characters are accepted', async ({
+  test('TC-BOOK-20 phone boundary row A: exactly 7 characters are accepted', async ({
     openBookingForm,
     bookingPage,
     confirmPage,
@@ -442,7 +446,7 @@ test.describe('Booking Form', () => {
     await expect(confirmPage.heading).toBeVisible();
   });
 
-  test('TC-BOOK-20 TC-BOOK-11 @regression phone boundary row B: 6 characters are rejected', async ({
+  test('TC-BOOK-20 @regression phone boundary row B: 6 characters are rejected', async ({
     openBookingForm,
     bookingPage,
     confirmPage,
@@ -454,8 +458,7 @@ test.describe('Booking Form', () => {
     await bookingPage.submit();
 
     await expectBookingRejected(bookingPage, confirmPage);
-    // OPEN QUESTION: phone-format error wording is not specified; assert visibility only.
-    await expect(bookingPage.fieldError('phone')).toBeVisible();
+    await expectFieldError(bookingPage, 'phone');
   });
 
   test('TC-BOOK-21 @regression rejects an email made of spaces only', async ({
@@ -470,8 +473,7 @@ test.describe('Booking Form', () => {
     await bookingPage.submit();
 
     await expectBookingRejected(bookingPage, confirmPage);
-    await expect(bookingPage.fieldError('email')).toBeVisible();
-    await expect(bookingPage.fieldError('email')).toHaveText(REQUIRED_MESSAGES.email);
+    await expectFieldError(bookingPage, 'email');
   });
 
   test('TC-BOOK-22 @regression rejects a phone number made of spaces only', async ({
@@ -486,8 +488,7 @@ test.describe('Booking Form', () => {
     await bookingPage.submit();
 
     await expectBookingRejected(bookingPage, confirmPage);
-    // OPEN QUESTION: phone-format error wording is not specified; assert visibility only.
-    await expect(bookingPage.fieldError('phone')).toBeVisible();
+    await expectFieldError(bookingPage, 'phone');
   });
 
   test('TC-BOOK-23 @open-question rejects whitespace-only first and last names', async ({
@@ -503,8 +504,8 @@ test.describe('Booking Form', () => {
 
     // OPEN QUESTION: does "required" treat whitespace-only values as empty? Proposed: yes.
     await expectBookingRejected(bookingPage, confirmPage);
-    await expect(bookingPage.fieldError('fname')).toBeVisible();
-    await expect(bookingPage.fieldError('lname')).toBeVisible();
+    await expectFieldError(bookingPage, 'fname');
+    await expectFieldError(bookingPage, 'lname');
   });
 
   test('TC-BOOK-24 @open-question rejects an email with no top-level domain', async ({
@@ -520,7 +521,7 @@ test.describe('Booking Form', () => {
 
     // OPEN QUESTION: is a TLD required for a "valid format" email (B5)? Proposed: yes.
     await expectBookingRejected(bookingPage, confirmPage);
-    await expect(bookingPage.fieldError('email')).toBeVisible();
+    await expectFieldError(bookingPage, 'email');
   });
 
   test('TC-BOOK-25 @open-question rejects a fractional number of guests', async ({
@@ -536,7 +537,7 @@ test.describe('Booking Form', () => {
 
     // OPEN QUESTION: must guests be a whole number? Proposed: yes.
     await expectBookingRejected(bookingPage, confirmPage);
-    await expect(bookingPage.fieldError('guests')).toBeVisible();
+    await expectFieldError(bookingPage, 'guests');
   });
 
   test('TC-BOOK-27 @open-question summary does not invent a night count before dates are picked', async ({
@@ -605,7 +606,7 @@ test.describe('Booking Form', () => {
 
     // OPEN QUESTION: can a stay be booked in the past? Proposed: no.
     await expectBookingRejected(bookingPage, confirmPage);
-    await expect(bookingPage.fieldError('checkin')).toBeVisible();
+    await expectFieldError(bookingPage, 'checkin');
   });
 
   test('TC-BOOK-34 reloading the booking form returns to login and discards the entered data', async ({

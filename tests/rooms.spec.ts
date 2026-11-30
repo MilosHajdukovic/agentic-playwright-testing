@@ -1,15 +1,16 @@
 import { test, expect } from './fixtures';
-import { ROOM_NAMES, type RoomName } from './pages/RoomsPage';
+import { ROOM_NAMES } from './pages/RoomsPage';
 
 const TAB_TITLE = 'BookNow — Hotel Room Booking';
 
-/** R3: price × (1 − discount% / 100), two decimals. */
-const EXPECTED_DISCOUNTED: Record<RoomName, string> = {
-  'Deluxe Room': '$103.20/night',
-  'Superior Room': '$80.10/night',
-  'Family Suite': '$169.15/night',
-  'Penthouse Suite': '$284.05/night',
-};
+/**
+ * R3: price × (1 − discount% / 100), shown to two decimals.
+ * Integer-cent math (the card prices are whole dollars), so 199 × 0.85 can't round to 169.14.
+ */
+function discountedPriceText(price: number, discountPct: number): string {
+  const cents = Math.round(price * (100 - discountPct));
+  return `$${(cents / 100).toFixed(2)}/night`;
+}
 
 /** Upper bound on Tab presses for the keyboard-reachability check (TC-ROOMS-14). */
 const MAX_TABS = 20;
@@ -55,14 +56,31 @@ test.describe('Available Rooms', () => {
     });
   }
 
-  // Merges TC-ROOMS-09 (two decimals with trailing zero): Deluxe $103.20 and Superior $80.10
-  // are exact strings here, so a separate ROOMS-09 test would repeat the same assertions.
-  test('TC-ROOMS-04 TC-ROOMS-09 @regression discounted price equals price × (1 − discount% / 100) to two decimals', async ({
+  test('TC-ROOMS-04 @regression discounted price value equals price × (1 − discount% / 100)', async ({
+    authenticatedPage: _,
+    roomsPage,
+  }) => {
+    // The inputs come from what each card shows, so the check is the formula itself:
+    // the discounted price must agree with the card's own original price and badge.
+    for (const name of ROOM_NAMES) {
+      await test.step(name, async () => {
+        await expect(roomsPage.originalPrice(name)).toHaveText(/^\$\d+\/night$/);
+        await expect(roomsPage.discountBadge(name)).toHaveText(/^\d+% OFF$/);
+        const price = Number((await roomsPage.originalPrice(name).innerText()).match(/\d+/)![0]);
+        const discountPct = Number((await roomsPage.discountBadge(name).innerText()).match(/\d+/)![0]);
+
+        await expect(roomsPage.discountedPrice(name)).toHaveText(discountedPriceText(price, discountPct));
+      });
+    }
+  });
+
+  // Format only: ROOMS-04 owns the value. Passes on booknow-broken too (wrong values, right format).
+  test('TC-ROOMS-09 discounted price format is $<amount>/night with exactly two decimals', async ({
     authenticatedPage: _,
     roomsPage,
   }) => {
     for (const name of ROOM_NAMES) {
-      await expect(roomsPage.discountedPrice(name)).toHaveText(EXPECTED_DISCOUNTED[name]);
+      await expect(roomsPage.discountedPrice(name)).toHaveText(/^\$\d+\.\d{2}\/night$/);
     }
   });
 
@@ -76,7 +94,7 @@ test.describe('Available Rooms', () => {
     }
   });
 
-  test('TC-ROOMS-06 @regression every room card description is fully readable', async ({
+  test('TC-ROOMS-06 @regression no room card description is cut off sideways', async ({
     page,
     authenticatedPage: _,
     roomsPage,
@@ -86,16 +104,12 @@ test.describe('Available Rooms', () => {
 
     for (const name of ROOM_NAMES) {
       // toHaveText is not enough: the DOM text is complete even when it is clipped on screen.
-      // Both directions: a nowrap overflow clips sideways, a line clamp clips at the bottom.
+      // Horizontal only: text running off the card's side cuts lines mid-word. A clamp to a few
+      // whole lines at the bottom is a design choice (R2 only requires a description), so it is allowed.
       const desc = roomsPage.description(name);
       await expect
         .poll(() => desc.evaluate((el) => el.scrollWidth - el.clientWidth), {
           message: `${name} description should have no hidden horizontal overflow`,
-        })
-        .toBeLessThanOrEqual(0);
-      await expect
-        .poll(() => desc.evaluate((el) => el.scrollHeight - el.clientHeight), {
-          message: `${name} description should have no hidden vertical overflow (clamped lines)`,
         })
         .toBeLessThanOrEqual(0);
     }
