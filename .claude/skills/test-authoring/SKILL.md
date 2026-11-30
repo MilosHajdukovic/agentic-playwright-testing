@@ -31,13 +31,13 @@ Every test must assert the **actual, verifiable business outcome** of the action
 
 - **Outcome-focused**: Assert changes in state, calculated values, visibility, URL, or error text:
   ```ts
-  await expect(page.getByRole('heading', { name: 'Our Products' })).toBeVisible();
-  await expect(cartPage.cartBadge).toHaveText('2');
-  await expect(page.locator('#toast')).toContainText('added to cart');
+  await expect(page.getByRole('heading', { name: 'Available Rooms' })).toBeVisible();
+  await expect(bookingPage.summaryNights).toHaveText('3');
+  await expect(loginPage.errorMessage).toBeVisible();
   ```
 - **Prohibited**:
   - Never finish a test merely with "the page didn't throw an error".
-  - Never assert on static boilerplate that never changes (e.g., asserting the generic footer exists after submitting a checkout form).
+  - Never assert on static boilerplate that never changes (e.g., asserting the navbar logo is visible after submitting the booking form).
   - Never use raw JavaScript `assert` or untimed conditions; use Playwright web assertions (`expect(locator)...`).
 
 ---
@@ -46,22 +46,28 @@ Every test must assert the **actual, verifiable business outcome** of the action
 
 Maintain a clean, scalable directory and file structure:
 
-- **One spec per feature area**: Group tests into dedicated spec files under `tests/` (e.g., `tests/login.spec.ts`, `tests/cart.spec.ts`, `tests/checkout.spec.ts`).
+- **One spec per feature area**: Group tests into dedicated spec files under `tests/` (e.g., `tests/login.spec.ts`, `tests/rooms.spec.ts`, `tests/booking.spec.ts`, `tests/confirm.spec.ts`).
 - **Lightweight Page Objects**: Create light POM classes in a dedicated pages directory (e.g., `tests/pages/LoginPage.ts`) to encapsulate locators and user actions:
   ```ts
   export class LoginPage {
-    constructor(private page: Page) {}
-    readonly usernameInput = this.page.getByLabel('Username');
-    readonly passwordInput = this.page.getByLabel('Password');
-    readonly signInButton = this.page.getByRole('button', { name: 'Sign In' });
+    readonly emailInput: Locator;
+    readonly passwordInput: Locator;
+    readonly signInButton: Locator;
+
+    constructor(private readonly page: Page) {
+      const section = page.locator('#page-login');
+      this.emailInput = section.getByLabel('Email Address');
+      this.passwordInput = section.getByLabel('Password');
+      this.signInButton = page.getByRole('button', { name: 'Sign In' });
+    }
 
     async goto() {
       await this.page.goto('/');
     }
 
-    async login(user: string, pass: string) {
-      await this.usernameInput.fill(user);
-      await this.passwordInput.fill(pass);
+    async login(email: string, password: string) {
+      await this.emailInput.fill(email);
+      await this.passwordInput.fill(password);
       await this.signInButton.click();
     }
   }
@@ -72,11 +78,13 @@ Maintain a clean, scalable directory and file structure:
 
 ## 4. Fixtures & Shared Setup
 
-- **DRY prerequisite journeys**: Repeated multi-step setups (such as logging in or seeding cart items) must be defined as reusable Playwright custom fixtures (`test.extend(...)`).
+- **DRY prerequisite journeys**: Repeated multi-step setups (such as logging in or opening the booking form for a room) must be defined as reusable Playwright custom fixtures (`test.extend(...)`) in `tests/fixtures.ts`.
 - **Never copy-paste setup**: Do not duplicate identical 5-line login or navigation steps across 10 different test files. Consume the fixture directly:
   ```ts
-  test('user can adjust cart item quantity', async ({ authenticatedUser, cartPage }) => {
-    // authenticatedUser fixture handles setup cleanly
+  test('selecting a room opens the booking form', async ({ authenticatedPage: _loggedIn, roomsPage, bookingPage }) => {
+    // authenticatedPage has already logged in through the UI and is showing Available Rooms
+    await roomsPage.selectRoom('Deluxe Room');
+    await expect(bookingPage.heading).toBeVisible();
   });
   ```
 
@@ -85,7 +93,7 @@ Maintain a clean, scalable directory and file structure:
 ## 5. Test Isolation & Independence
 
 - **Zero cross-test dependencies**: Every test must be completely independent and executable in isolation, in parallel, and in any random order.
-- **Fresh state**: Each test begins with its own isolated browser context, storage state, and clean slate. Never rely on cookies, cart items, or session state left behind by an earlier test.
+- **Fresh state**: Each test begins with its own isolated browser context, storage state, and clean slate. Never rely on a logged-in session, a selected room, or a booking left behind by an earlier test.
 
 ---
 

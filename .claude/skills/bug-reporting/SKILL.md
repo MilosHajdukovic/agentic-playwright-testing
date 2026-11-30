@@ -11,8 +11,8 @@ claims on evidence; mark unavailable details as unknown rather than guessing.
 
 ## Required report
 
-- **Title:** State the observed behavior precisely, e.g. "Proceed to Checkout
-  button does not respond to click."
+- **Title:** State the observed behavior precisely, e.g. "Sign In
+  button does not respond to click on the login page."
 - **Environment:** Identify the app version/state (broken or fixed, including a
   version or commit when known), browser and version, and URL.
 - **Steps to reproduce:** Number the exact actions and inputs, including any
