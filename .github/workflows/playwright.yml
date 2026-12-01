@@ -1,0 +1,142 @@
+name: Playwright Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR cancels the run still in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  test:
+    name: Playwright (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Gate: the corrected app must pass. @open-question tests are questions
+          # for the product owner and @known-defect tests track bugs that are also
+          # present in the fixed app, so they are left out of the gate. They still
+          # run in the "known issues" step below and are listed in the run summary.
+          - app: booknow-fixed
+            args: --grep-invert "@open-question|@known-defect"
+          # Bug detection: the seeded app is expected to fail. The full suite runs
+          # here and its report is the evidence; this job never blocks a merge.
+          # Retrying expected failures adds nothing, so retries are off here.
+          - app: booknow-broken
+            args: --retries=0
+    env:
+      BOOKNOW_APP: ${{ matrix.app }}
+      BOOKNOW_EMAIL: ${{ secrets.BOOKNOW_EMAIL }}
+      BOOKNOW_PASSWORD: ${{ secrets.BOOKNOW_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # The app is served by webServer in playwright.config.ts. Do not start it
+      # here: serve runs with --no-port-switching, so a second server would fail.
+      # Each test logs in on its own page, so tests are independent and can run
+      # in parallel; the 4-vCPU runner handles two workers comfortably.
+      # On booknow-broken, failing tests are the expected result, so this step may
+      # fail without failing the job; the next step checks that it did fail.
+      - name: Run Playwright tests
+        id: tests
+        continue-on-error: ${{ matrix.app == 'booknow-broken' }}
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: results/main.json
+        run: npx playwright test --workers=2 --reporter=list,html,json ${{ matrix.args }}
+
+      # The tests left out of the gate still run, so their failures stay visible
+      # in the run summary and the report. This step can never fail the job, and
+      # the tests are not marked test.fail() (the test-authoring skill forbids it).
+      - name: Run known issues (not gating)
+        if: ${{ matrix.app == 'booknow-fixed' && !cancelled() }}
+        continue-on-error: true
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: results/known-issues.json
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/known-issues
+        run: >-
+          npx playwright test --workers=2 --retries=0 --reporter=list,html,json
+          --grep "@open-question|@known-defect" --output=test-results/known-issues
+
+      # The broken app has seeded bugs. If every test passes there, the suite has
+      # stopped catching them, which is the real failure for this job.
+      - name: Check that the suite caught the seeded bugs
+        if: ${{ matrix.app == 'booknow-broken' }}
+        run: |
+          if [ "${{ steps.tests.outcome }}" = "success" ]; then
+            echo "::error::Every test passed on booknow-broken: the suite caught none of the seeded bugs."
+            exit 1
+          fi
+          echo "::notice::Tests failed on booknow-broken as expected: the suite caught the seeded bugs. See the HTML report artifact."
+
+      # Pass/fail counts and the failing tests, shown on the run's Summary page.
+      - name: Write run summary
+        if: ${{ !cancelled() }}
+        env:
+          BUG_REPORTS: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}/bug-reports
+        run: |
+          if [ "${{ matrix.app }}" = "booknow-broken" ]; then
+            node .github/scripts/test-summary.mjs results/main.json "booknow-broken: seeded bugs" \
+              "Expected to fail. The failures below are the seeded bugs the suite caught, one report per root cause in [bug-reports/]($BUG_REPORTS)." \
+              >> "$GITHUB_STEP_SUMMARY"
+          else
+            node .github/scripts/test-summary.mjs results/main.json "booknow-fixed: merge gate" \
+              "Must pass. Leaves out the @open-question and @known-defect tests, which are listed in the next table." \
+              >> "$GITHUB_STEP_SUMMARY"
+            node .github/scripts/test-summary.mjs results/known-issues.json "booknow-fixed: known issues (not gating)" \
+              "These tests run and fail without blocking merges: @open-question tests are questions for the product owner, and @known-defect tests are real defects also present in the fixed app (see [bug-reports/]($BUG_REPORTS))." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ matrix.app }}
+          path: playwright-report/
+          retention-days: 14
+
+      # Traces are recorded on the first retry (trace: 'on-first-retry'), so this
+      # holds traces for every test that failed at least once.
+      - name: Upload test results and traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.app }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
