@@ -41,11 +41,12 @@ jobs:
           # for the product owner and @known-defect tests track bugs that are also
           # present in the fixed app, so they are left out of the gate.
           - app: booknow-fixed
-            grep_invert: "@open-question|@known-defect"
+            args: --grep-invert "@open-question|@known-defect"
           # Bug detection: the seeded app is expected to fail. The full suite runs
           # here and its report is the evidence; this job never blocks a merge.
+          # Retrying expected failures adds nothing, so retries are off here.
           - app: booknow-broken
-            grep_invert: ""
+            args: --retries=0
     # Only the broken-app job may fail without failing the workflow.
     continue-on-error: ${{ matrix.app == 'booknow-broken' }}
     env:
@@ -68,13 +69,10 @@ jobs:
 
       # The app is served by webServer in playwright.config.ts. Do not start it
       # here: serve runs with --no-port-switching, so a second server would fail.
+      # Each test logs in on its own page, so tests are independent and can run
+      # in parallel; the 4-vCPU runner handles two workers comfortably.
       - name: Run Playwright tests
-        run: |
-          if [ -n "${{ matrix.grep_invert }}" ]; then
-            npx playwright test --grep-invert "${{ matrix.grep_invert }}"
-          else
-            npx playwright test
-          fi
+        run: npx playwright test --workers=2 ${{ matrix.args }}
 
       - name: Upload HTML report
         if: ${{ !cancelled() }}
