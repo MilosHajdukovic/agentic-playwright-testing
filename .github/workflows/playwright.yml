@@ -47,8 +47,6 @@ jobs:
           # Retrying expected failures adds nothing, so retries are off here.
           - app: booknow-broken
             args: --retries=0
-    # Only the broken-app job may fail without failing the workflow.
-    continue-on-error: ${{ matrix.app == 'booknow-broken' }}
     env:
       BOOKNOW_APP: ${{ matrix.app }}
       BOOKNOW_EMAIL: ${{ secrets.BOOKNOW_EMAIL }}
@@ -71,8 +69,23 @@ jobs:
       # here: serve runs with --no-port-switching, so a second server would fail.
       # Each test logs in on its own page, so tests are independent and can run
       # in parallel; the 4-vCPU runner handles two workers comfortably.
+      # On booknow-broken, failing tests are the expected result, so this step may
+      # fail without failing the job; the next step checks that it did fail.
       - name: Run Playwright tests
+        id: tests
+        continue-on-error: ${{ matrix.app == 'booknow-broken' }}
         run: npx playwright test --workers=2 ${{ matrix.args }}
+
+      # The broken app has seeded bugs. If every test passes there, the suite has
+      # stopped catching them, which is the real failure for this job.
+      - name: Check that the suite caught the seeded bugs
+        if: ${{ matrix.app == 'booknow-broken' }}
+        run: |
+          if [ "${{ steps.tests.outcome }}" = "success" ]; then
+            echo "::error::Every test passed on booknow-broken: the suite caught none of the seeded bugs."
+            exit 1
+          fi
+          echo "::notice::Tests failed on booknow-broken as expected: the suite caught the seeded bugs. See the HTML report artifact."
 
       - name: Upload HTML report
         if: ${{ !cancelled() }}
