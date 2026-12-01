@@ -39,7 +39,8 @@ jobs:
         include:
           # Gate: the corrected app must pass. @open-question tests are questions
           # for the product owner and @known-defect tests track bugs that are also
-          # present in the fixed app, so they are left out of the gate.
+          # present in the fixed app, so they are left out of the gate. They still
+          # run in the "known issues" step below and are listed in the run summary.
           - app: booknow-fixed
             args: --grep-invert "@open-question|@known-defect"
           # Bug detection: the seeded app is expected to fail. The full suite runs
@@ -74,7 +75,22 @@ jobs:
       - name: Run Playwright tests
         id: tests
         continue-on-error: ${{ matrix.app == 'booknow-broken' }}
-        run: npx playwright test --workers=2 ${{ matrix.args }}
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: results/main.json
+        run: npx playwright test --workers=2 --reporter=list,html,json ${{ matrix.args }}
+
+      # The tests left out of the gate still run, so their failures stay visible
+      # in the run summary and the report. This step can never fail the job, and
+      # the tests are not marked test.fail() (the test-authoring skill forbids it).
+      - name: Run known issues (not gating)
+        if: ${{ matrix.app == 'booknow-fixed' && !cancelled() }}
+        continue-on-error: true
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: results/known-issues.json
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/known-issues
+        run: >-
+          npx playwright test --workers=2 --retries=0 --reporter=list,html,json
+          --grep "@open-question|@known-defect" --output=test-results/known-issues
 
       # The broken app has seeded bugs. If every test passes there, the suite has
       # stopped catching them, which is the real failure for this job.
@@ -86,6 +102,25 @@ jobs:
             exit 1
           fi
           echo "::notice::Tests failed on booknow-broken as expected: the suite caught the seeded bugs. See the HTML report artifact."
+
+      # Pass/fail counts and the failing tests, shown on the run's Summary page.
+      - name: Write run summary
+        if: ${{ !cancelled() }}
+        env:
+          BUG_REPORTS: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}/bug-reports
+        run: |
+          if [ "${{ matrix.app }}" = "booknow-broken" ]; then
+            node .github/scripts/test-summary.mjs results/main.json "booknow-broken: seeded bugs" \
+              "Expected to fail. The failures below are the seeded bugs the suite caught, one report per root cause in [bug-reports/]($BUG_REPORTS)." \
+              >> "$GITHUB_STEP_SUMMARY"
+          else
+            node .github/scripts/test-summary.mjs results/main.json "booknow-fixed: merge gate" \
+              "Must pass. Leaves out the @open-question and @known-defect tests, which are listed in the next table." \
+              >> "$GITHUB_STEP_SUMMARY"
+            node .github/scripts/test-summary.mjs results/known-issues.json "booknow-fixed: known issues (not gating)" \
+              "These tests run and fail without blocking merges: @open-question tests are questions for the product owner, and @known-defect tests are real defects also present in the fixed app (see [bug-reports/]($BUG_REPORTS))." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload HTML report
         if: ${{ !cancelled() }}

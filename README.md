@@ -1,5 +1,7 @@
 # Agentic Playwright Testing
 
+[![Playwright Tests](https://github.com/MilosHajdukovic/capstone/actions/workflows/playwright.yml/badge.svg?branch=main)](https://github.com/MilosHajdukovic/capstone/actions/workflows/playwright.yml?query=branch%3Amain)
+
 This project demonstrates setting up a Playwright testing framework with MCP and Claude Code. The demo app used for testing is BookNow, a simple hotel-booking app. There are two versions of the app, `booknow-broken` with seeded bugs and `booknow-fixed` without the seeded bugs.
 
 **Tech stack:** Playwright with TypeScript, Playwright MCP, Claude Code, ESLint.
@@ -70,6 +72,29 @@ The specs are checked with ESLint and `eslint-plugin-playwright`:
 
     npm run lint          # report problems
     npm run lint:fix      # fix what can be fixed automatically
+
+## Continuous integration
+
+[`.github/workflows/playwright.yml`](.github/workflows/playwright.yml) runs on every push to `main` and every pull request into `main`. The credentials come from the `BOOKNOW_EMAIL` and `BOOKNOW_PASSWORD` repository secrets.
+
+| Check | What it runs | Green means |
+| --- | --- | --- |
+| Lint | `npm run lint` | No ESLint errors |
+| Playwright (booknow-fixed) | The suite without `@open-question` and `@known-defect` tests | The corrected app passes every gated test |
+| Playwright (booknow-broken) | The full suite | The suite still catches the seeded bugs. It turns red if every test passes. |
+
+A green badge does not mean the app has no known issues:
+- **Known defects:** `@known-defect` tests fail on both apps because of a real defect outside the seeded set (currently BUG-012). They are kept out of the gate but not hidden.
+- **Open questions:** `@open-question` tests propose answers that the product owner hasn't confirmed.
+
+The `booknow-fixed` job still runs both groups in a separate step that can't fail the job.
+
+Each run's **Summary** page (Actions tab → open a run) shows a table per job:
+- pass and fail counts
+- every failing test with its first error line
+- the known issues on `booknow-fixed`
+
+The HTML report and traces are attached to the run as artifacts. The full list of known bugs is in the [Bug summary](#bug-summary).
 
 ## Credentials
 
