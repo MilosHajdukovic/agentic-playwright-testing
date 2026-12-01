@@ -1,0 +1,96 @@
+name: Playwright Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR cancels the run still in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  test:
+    name: Playwright (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Gate: the corrected app must pass. @open-question tests are questions
+          # for the product owner and @known-defect tests track bugs that are also
+          # present in the fixed app, so they are left out of the gate.
+          - app: booknow-fixed
+            grep_invert: "@open-question|@known-defect"
+          # Bug detection: the seeded app is expected to fail. The full suite runs
+          # here and its report is the evidence; this job never blocks a merge.
+          - app: booknow-broken
+            grep_invert: ""
+    # Only the broken-app job may fail without failing the workflow.
+    continue-on-error: ${{ matrix.app == 'booknow-broken' }}
+    env:
+      BOOKNOW_APP: ${{ matrix.app }}
+      BOOKNOW_EMAIL: ${{ secrets.BOOKNOW_EMAIL }}
+      BOOKNOW_PASSWORD: ${{ secrets.BOOKNOW_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # The app is served by webServer in playwright.config.ts. Do not start it
+      # here: serve runs with --no-port-switching, so a second server would fail.
+      - name: Run Playwright tests
+        run: |
+          if [ -n "${{ matrix.grep_invert }}" ]; then
+            npx playwright test --grep-invert "${{ matrix.grep_invert }}"
+          else
+            npx playwright test
+          fi
+
+      - name: Upload HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ matrix.app }}
+          path: playwright-report/
+          retention-days: 14
+
+      # Traces are recorded on the first retry (trace: 'on-first-retry'), so this
+      # holds traces for every test that failed at least once.
+      - name: Upload test results and traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.app }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
